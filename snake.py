@@ -5,6 +5,8 @@ from tkinter import font
 
 from PIL import Image, ImageTk
 
+from profile import ProfileApp
+
 
 CELL_SIZE = 30
 GRID_SIZE = 20
@@ -29,6 +31,7 @@ class SnakeGame:
         self.food = None
         self.score = 0
         self.speed = START_SPEED
+        self.profile_window = None
 
         self.load_images()
 
@@ -41,6 +44,17 @@ class SnakeGame:
         )
         self.canvas.pack()
         self.draw_background()
+
+        self.profile_button = tk.Button(
+            root,
+            text="Customize Game Profile",
+            command=self.open_profile,
+            font=("Arial", 12, "bold"),
+            bg="#65a9ff",
+            fg="white",
+            padx=16,
+            pady=6,
+        )
 
         self.root.bind("<Up>", lambda event: self.change_direction("Up"))
         self.root.bind("<w>", lambda event: self.change_direction("Up"))
@@ -110,6 +124,24 @@ class SnakeGame:
             fill="#d8e8ff",
             font=info_font,
         )
+        self.canvas.create_window(
+            CANVAS_SIZE / 2,
+            CANVAS_SIZE / 2 + 90,
+            window=self.profile_button,
+        )
+
+    def open_profile(self):
+        if self.profile_window is not None:
+            try:
+                if self.profile_window.winfo_exists():
+                    self.profile_window.lift()
+                    self.profile_window.focus_force()
+                    return
+            except tk.TclError:
+                pass
+
+        self.profile_window = tk.Toplevel(self.root)
+        ProfileApp(self.profile_window)
 
     def start_or_restart(self, event=None):
         if self.game_running:
