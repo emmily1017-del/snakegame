@@ -1,5 +1,6 @@
 import tkinter as tk
 import os
+import json
 from PIL import Image, ImageTk
 
 CELL_SIZE = 30
@@ -31,6 +32,7 @@ class Snakegame:
         self.score = 0
         self.speed = START_SPEED
         self.load_images()
+        self.profile = self.load_profile()
         self.canvas = tk.Canvas(
             root,
             width=CANVAS_SIZE,
@@ -106,6 +108,43 @@ class Snakegame:
             if food_position not in self.snake:
                 self.food = food_position
                 break
+
+    def load_profile(self):
+        profile_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "profile.json"
+        )
+
+        try:
+            with open(profile_path, "r") as file:
+                return json.load(file)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {
+                "player_name": "Player",
+                "highest_score": 0,
+                "lowest_score": None,
+            }
+
+    def save_profile(self):
+        profile_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "profile.json"
+        )
+
+        with open(profile_path, "w") as file:
+            json.dump(self.profile, file, indent=4)  
+
+    def record_score(self):
+        score = self.score
+        lowest = self.profile["lowest_score"]
+
+        if score > self.profile["highest_score"]:
+            self.profile["highest_score"] = score
+
+        if lowest is None or score < lowest:
+            self.profile["lowest_score"] = score
+
+        self.save_profile()  
 
     def game_loop(self):
         if not self.game_running or self.paused:
@@ -184,7 +223,40 @@ class Snakegame:
             fill="white",
             font=("Arial", 12),
         )
+
+        button = tk.Button(self.root, text="My Profile", command=self.on_button_click)
+        self.canvas.create_window(CANVAS_SIZE // 2, CANVAS_SIZE // 2 + 90, window=button)
+
+    def on_button_click(self):
+        lowest = self.profile["lowest_score"]
+
+        if lowest is None:
+            lowest = "No games yet"
+
+        profile_window = tk.Toplevel(self.root)
+        profile_window.title("My Profile")
+
+        tk.Label(
+            profile_window,
+            text=f"Player: {self.profile['player_name']}",
+            font=("Arial", 16),
+        ).pack(padx=20, pady=5)
+
+        tk.Label(
+            profile_window,
+            text=f"Highest Score: {self.profile['highest_score']}",
+            font=("Arial", 16),
+        ).pack(padx=20, pady=5)
+
+        tk.Label(
+            profile_window,
+            text=f"Lowest Score: {lowest}",
+            font=("Arial", 16),
+        ).pack(padx=20, pady=5)
+
+
     
+
     def change_direction(self, new_direction):
         if self.paused:
             return
@@ -214,6 +286,8 @@ class Snakegame:
             self.toggle_pause()
 
     def game_over(self):
+        self.game_running = False
+        self.record_score()
         self.game_running = False
         self.canvas.create_text(
             CANVAS_SIZE // 2,
