@@ -1,13 +1,23 @@
 import tkinter as tk
+from tkinter import filedialog, messagebox
 import os
 import json
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
+import pygame
+import requests
 
 CELL_SIZE = 30
 GRID_SIZE = 20
 CANVAS_SIZE = CELL_SIZE * GRID_SIZE
 START_SPEED = 115 
 MIN_SPEED = 55
+BACKGROUND_COLOR = "#10192f"
+PANEL_COLOR = "#1a2742"
+INPUT_COLOR = "#0b1428"
+TEXT_COLOR = "#f4f7ff"
+MUTED_COLOR = "#9aabc5"
+ACCENT_COLOR = "#68e0aa"
+SECONDARY_BUTTON_COLOR = "#304363"
 
 CORNER_ROTATIONS = {
     frozenset(((1, 0), (0, 1))): 0,
@@ -32,15 +42,33 @@ class Snakegame:
         self.score = 0
         self.speed = START_SPEED
         self.load_images()
+        icon_path = os.path.join(self.asset_dir, "favicon.ico")
+        self.root.iconbitmap(icon_path)
         self.profile = self.load_profile()
         self.canvas = tk.Canvas(
             root,
             width=CANVAS_SIZE,
             height=CANVAS_SIZE,
-            bg="#10192f", highlightthickness=0,
+            bg=BACKGROUND_COLOR, highlightthickness=0,
         )
         self.canvas.pack()
-        
+        self.profile_overlay = None
+        self.profile_overlay_window = None
+        self.profile_edit_overlay = None
+        self.profile_edit_window = None
+        self.play_button_window = None
+        self.avatar_button = None
+        self.main_menu_button = None
+        self.main_menu_button_window = None
+
+        pygame.mixer.init()
+        music_path = os.path.join(
+            self.asset_dir, "freesound_community-gamemusic-6082.mp3"
+        )
+        pygame.mixer.music.load(music_path)
+        pygame.mixer.music.set_volume(0.3)
+        pygame.mixer.music.play(-1)  # -1 loops continuously
+
         self.root.bind("<Up>", lambda event: self.change_direction("Up"))
         self.root.bind("<w>", lambda event: self.change_direction("Up"))
         self.root.bind("<W>", lambda event: self.change_direction("Up"))
@@ -58,7 +86,9 @@ class Snakegame:
         self.show_start_screen()
        
     def draw_game(self):
+        self.hide_main_menu_button()
         self.canvas.delete("all")
+        self.play_button_window = None
         for index, segment in enumerate(self.snake):
             if index == 0:
                 image = self.images["head"]
@@ -117,12 +147,15 @@ class Snakegame:
 
         try:
             with open(profile_path, "r") as file:
-                return json.load(file)
+                profile = json.load(file)
+            profile.setdefault("profile_picture", None)
+            return profile
         except (FileNotFoundError, json.JSONDecodeError):
             return {
                 "player_name": "Player",
                 "highest_score": 0,
                 "lowest_score": None,
+                "profile_picture": None,
             }
 
     def save_profile(self):
@@ -143,6 +176,20 @@ class Snakegame:
 
         if lowest is None or score < lowest:
             self.profile["lowest_score"] = score
+
+        url = "http://localhost:8000/scores/"
+        payload = {
+            "player_name": self.profile["player_name"],
+            "lowest_score": self.profile["lowest_score"],
+            "highest_score": self.profile["highest_score"],
+        }
+
+        try:
+            response = requests.post(url, json=payload, timeout=10)
+            response.raise_for_status()  # Raises HTTPError for 4xx/5xx responses
+            print("Created:", response.json())
+        except requests.exceptions.RequestException as err:
+            print("Request failed:", err)
 
         self.save_profile()  
 
@@ -166,6 +213,7 @@ class Snakegame:
             or not (0 <= new_head[1] < GRID_SIZE)
         ):
             self.game_over()
+            pygame.mixer.music.stop()
             return
 
         self.snake.insert(0, new_head)
@@ -182,6 +230,8 @@ class Snakegame:
         self.root.after(self.speed, self.game_loop)
 
     def start_game(self):
+        self.close_profile_overlay()
+        pygame.mixer.music.play(-1)  # -1 loops continuously
         self.snake = [(GRID_SIZE // 2, GRID_SIZE // 2)]
         self.direction = None
         self.next_direction = None
@@ -194,54 +244,298 @@ class Snakegame:
         self.draw_game()
 
     def show_start_screen(self):
+        self.hide_main_menu_button()
         self.canvas.delete("all")
-        self.canvas.create_text(
-            CANVAS_SIZE // 2,
-            CANVAS_SIZE // 2 - 30,
+        start_panel = tk.Frame(
+            self.canvas,
+            bg=PANEL_COLOR,
+            padx=28,
+            pady=24,
+            highlightbackground=SECONDARY_BUTTON_COLOR,
+            highlightthickness=1,
+        )
+        tk.Label(
+            start_panel,
+            text="SNAKE ARCADE",
+            bg=INPUT_COLOR,
+            fg=ACCENT_COLOR,
+            font=("Arial", 9, "bold"),
+            padx=12,
+            pady=6,
+        ).pack()
+        tk.Label(
+            start_panel,
             text="Snake Game",
-            fill="white",
-            font=("Arial", 32),
-        )
-        self.canvas.create_text(
-            CANVAS_SIZE // 2,
-            CANVAS_SIZE // 2 + 10,
-            text="Press Enter to Start",
-            fill="white",
-            font=("Arial", 16),
-        )
-        self.canvas.create_text(
-            CANVAS_SIZE // 2,
-            CANVAS_SIZE // 2 + 40,
-            text="Use Arrow Keys or WASD to Move",
-            fill="white",
-            font=("Arial", 12),
-        )
-        self.canvas.create_text(
-            CANVAS_SIZE // 2,
-            CANVAS_SIZE // 2 + 60,
-            text="Press Space to Pause/Resume",
-            fill="white",
-            font=("Arial", 12),
+            bg=PANEL_COLOR,
+            fg=TEXT_COLOR,
+            font=("Arial", 32, "bold"),
+        ).pack(pady=(16, 4))
+        tk.Label(
+            start_panel,
+            text="Eat, grow, and beat your best score.",
+            bg=PANEL_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 10),
+        ).pack()
+
+        tk.Frame(start_panel, bg=SECONDARY_BUTTON_COLOR, height=2).pack(
+            fill="x",
+            padx=12,
+            pady=(20, 16),
         )
 
-        button = tk.Button(self.root, text="My Profile", command=self.on_button_click)
-        self.canvas.create_window(CANVAS_SIZE // 2, CANVAS_SIZE // 2 + 90, window=button)
+        controls = tk.Frame(start_panel, bg=PANEL_COLOR)
+        controls.pack(fill="x")
+        for title, keys in (
+            ("MOVE", "ARROWS  /  WASD"),
+            ("PAUSE", "SPACE"),
+        ):
+            control_card = tk.Frame(
+                controls,
+                bg=INPUT_COLOR,
+                padx=12,
+                pady=10,
+            )
+            control_card.pack(side="left", fill="both", expand=True, padx=4)
+            tk.Label(
+                control_card,
+                text=title,
+                bg=INPUT_COLOR,
+                fg=MUTED_COLOR,
+                font=("Arial", 8, "bold"),
+            ).pack()
+            tk.Label(
+                control_card,
+                text=keys,
+                bg=INPUT_COLOR,
+                fg=TEXT_COLOR,
+                font=("Arial", 10, "bold"),
+            ).pack(pady=(5, 0))
+
+        play_button = self.create_profile_button(
+            start_panel,
+            "Play Game",
+            self.start_game,
+            primary=True,
+        )
+        play_button.config(width=22)
+        play_button.pack(fill="x", padx=4, pady=(20, 8))
+        tk.Label(
+            start_panel,
+            text="or press ENTER",
+            bg=PANEL_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 9),
+        ).pack()
+        self.play_button_window = self.canvas.create_window(
+            CANVAS_SIZE // 2,
+            CANVAS_SIZE // 2 + 5,
+            window=start_panel,
+        )
+
+        avatar_image = self.create_profile_avatar()
+        profile_button = tk.Button(
+            self.canvas,
+            image=avatar_image,
+            command=self.on_button_click,
+            bg=BACKGROUND_COLOR,
+            activebackground=BACKGROUND_COLOR,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            cursor="hand2",
+        )
+        self.avatar_button = profile_button
+        profile_button.image = avatar_image
+        self.canvas.create_window(
+            CANVAS_SIZE - 20,
+            20,
+            anchor="ne",
+            window=profile_button,
+        )
 
     def on_button_click(self):
-        lowest = self.profile["lowest_score"]
+        if (
+            self.profile_overlay is not None
+            and self.profile_overlay.winfo_exists()
+        ):
+            return
+        if self.play_button_window is not None:
+            self.canvas.itemconfigure(self.play_button_window, state="hidden")
 
+        lowest = self.profile["lowest_score"]
         if lowest is None:
             lowest = "No games yet"
 
-        profile_window = tk.Toplevel(self.root)
-        profile_window.title("My Profile")
+        self.canvas.create_rectangle(
+            0,
+            0,
+            CANVAS_SIZE,
+            CANVAS_SIZE,
+            fill=BACKGROUND_COLOR,
+            stipple="gray50",
+            outline="",
+            tags="profile_backdrop",
+        )
+
+        profile_window = tk.Frame(
+            self.canvas,
+            bg=BACKGROUND_COLOR,
+            padx=18,
+            pady=14,
+            highlightbackground=ACCENT_COLOR,
+            highlightthickness=2,
+        )
+        self.profile_overlay = profile_window
+        profile_window.pack_propagate(False)
+        self.profile_overlay_window = self.canvas.create_window(
+            CANVAS_SIZE // 2,
+            CANVAS_SIZE // 2,
+            window=profile_window,
+            width=420,
+            height=580,
+        )
 
         tk.Label(
             profile_window,
-            text=f"Player: {self.profile['player_name']}",
-            font=("Arial", 16),
-        ).pack(padx=20, pady=5)
+            text="PLAYER PROFILE",
+            bg=BACKGROUND_COLOR,
+            fg=ACCENT_COLOR,
+            font=("Arial", 11, "bold"),
+        ).pack(pady=(18, 10))
 
+        profile_card = tk.Frame(profile_window, bg=PANEL_COLOR)
+        profile_card.pack(fill="both", expand=True, pady=(0, 12))
+
+        picture_frame = tk.Frame(
+            profile_card,
+            bg=BACKGROUND_COLOR,
+            padx=5,
+            pady=5,
+        )
+        picture_frame.pack(pady=(18, 10))
+
+        picture_label = tk.Label(
+            picture_frame,
+            text="No profile picture",
+            bg=BACKGROUND_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 10),
+            width=80,
+            height=60,
+        )
+        picture_label.pack()
+        self.display_profile_picture(
+            picture_label,
+            self.profile.get("profile_picture"),
+            self.root,
+            max_size=(300, 300),
+        )
+
+        player_label = tk.Label(
+            profile_card,
+            text=f"Player: {self.profile['player_name']}",
+            bg=PANEL_COLOR,
+            fg=TEXT_COLOR,
+            font=("Arial", 16, "bold"),
+        )
+        player_label.pack(pady=(0, 14))
+
+        score_row = tk.Frame(profile_card, bg=PANEL_COLOR)
+        score_row.pack(fill="x", padx=14, pady=(0, 18))
+        for title, value in (
+            ("BEST SCORE", self.profile["highest_score"]),
+            ("LOWEST SCORE", lowest),
+        ):
+            score_card = tk.Frame(score_row, bg=INPUT_COLOR, padx=12, pady=10)
+            score_card.pack(side="left", fill="both", expand=True, padx=4)
+            tk.Label(
+                score_card,
+                text=title,
+                bg=INPUT_COLOR,
+                fg=MUTED_COLOR,
+                font=("Arial", 8, "bold"),
+            ).pack()
+            tk.Label(
+                score_card,
+                text=str(value),
+                bg=INPUT_COLOR,
+                fg=TEXT_COLOR,
+                font=("Arial", 14, "bold"),
+            ).pack(pady=(4, 0))
+
+        self.create_profile_button(
+            profile_window,
+            "Edit Profile",
+            lambda: self.edit_profile(
+                profile_window, player_label, picture_label
+            ),
+            primary=True,
+        ).pack(fill="x", pady=(0, 8))
+        self.create_profile_button(
+            profile_window,
+            "Back",
+            self.close_profile_overlay,
+        ).pack(fill="x", pady=(0, 4))
+
+    def close_profile_overlay(self):
+        self.close_edit_overlay()
+        self.canvas.delete("profile_backdrop")
+        if (
+            self.profile_overlay is not None
+            and self.profile_overlay.winfo_exists()
+        ):
+            self.profile_overlay.destroy()
+        self.profile_overlay = None
+        self.profile_overlay_window = None
+        if (
+            self.play_button_window is not None
+            and self.canvas.type(self.play_button_window)
+        ):
+            self.canvas.itemconfigure(self.play_button_window, state="normal")
+
+    def close_edit_overlay(self):
+        self.canvas.delete("edit_backdrop")
+        if (
+            self.profile_edit_overlay is not None
+            and self.profile_edit_overlay.winfo_exists()
+        ):
+            self.profile_edit_overlay.destroy()
+        self.profile_edit_overlay = None
+        self.profile_edit_window = None
+        if (
+            self.profile_overlay_window is not None
+            and self.canvas.type(self.profile_overlay_window)
+        ):
+            self.canvas.itemconfigure(
+                self.profile_overlay_window,
+                state="normal",
+            )
+
+    def create_profile_button(self, parent, text, command, primary=False):
+        background = ACCENT_COLOR if primary else SECONDARY_BUTTON_COLOR
+        foreground = BACKGROUND_COLOR if primary else TEXT_COLOR
+        hover_background = "#83edbd" if primary else "#405779"
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=background,
+            fg=foreground,
+            activebackground=hover_background,
+            activeforeground=foreground,
+            relief="flat",
+            borderwidth=0,
+            font=("Arial", 10, "bold"),
+            padx=12,
+            pady=9,
+            cursor="hand2",
+        )
+        button.bind("<Enter>", lambda _event: button.config(bg=hover_background))
+        button.bind("<Leave>", lambda _event: button.config(bg=background))
+        return button
         tk.Label(
             profile_window,
             text=f"Highest Score: {self.profile['highest_score']}",
@@ -255,7 +549,247 @@ class Snakegame:
         ).pack(padx=20, pady=5)
 
 
-    
+        button = tk.Button(
+            profile_window,
+            text="Edit",
+            command=lambda: self.edit_profile(
+                profile_window, player_label, picture_label
+            ),
+        )
+        button.pack(pady=5)
+
+    def create_profile_avatar(self, size=56):
+        picture_path = self.profile.get("profile_picture")
+        image = None
+
+        if picture_path:
+            try:
+                with Image.open(picture_path) as source:
+                    source = source.convert("RGBA")
+                    side = min(source.size)
+                    left = (source.width - side) // 2
+                    top = (source.height - side) // 2
+                    image = source.crop(
+                        (left, top, left + side, top + side)
+                    ).resize((size, size), Image.Resampling.LANCZOS)
+            except OSError as error:
+                messagebox.showerror(
+                    "Could Not Load Picture",
+                    f"The profile picture could not be opened:\n{error}",
+                    parent=self.root,
+                )
+
+        if image is None:
+            image = Image.new("RGBA", (size, size), SECONDARY_BUTTON_COLOR)
+            draw = ImageDraw.Draw(image)
+            draw.ellipse(
+                (int(size * 0.36), int(size * 0.18),
+                 int(size * 0.64), int(size * 0.46)),
+                fill=TEXT_COLOR,
+            )
+            draw.ellipse(
+                (int(size * 0.17), int(size * 0.48),
+                 int(size * 0.83), int(size * 1.14)),
+                fill=TEXT_COLOR,
+            )
+
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+        image.putalpha(mask)
+        ImageDraw.Draw(image).ellipse(
+            (1, 1, size - 2, size - 2),
+            outline=ACCENT_COLOR,
+            width=2,
+        )
+        return ImageTk.PhotoImage(image, master=self.canvas)
+
+    def display_profile_picture(
+        self, label, picture_path, parent, max_size=(200, 200)
+    ):
+        if not picture_path:
+            label.config(image="", text="No profile picture")
+            label.image = None
+            return True
+
+        try:
+            with Image.open(picture_path) as source:
+                image = source.convert("RGBA")
+            image.thumbnail(max_size, Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(image, master=label)
+        except OSError as error:
+            messagebox.showerror(
+                "Could Not Load Picture",
+                f"The profile picture could not be opened:\n{error}",
+                parent=parent,
+            )
+            label.config(image="", text="No profile picture")
+            label.image = None
+            return False
+
+        label.config(image=photo, text="")
+        label.image = photo
+        return True
+
+    def edit_profile(self, profile_window, player_label, picture_label):
+        if (
+            self.profile_edit_overlay is not None
+            and self.profile_edit_overlay.winfo_exists()
+        ):
+            return
+        if self.profile_overlay_window is not None:
+            self.canvas.itemconfigure(
+                self.profile_overlay_window,
+                state="hidden",
+            )
+        self.canvas.create_rectangle(
+            0,
+            0,
+            CANVAS_SIZE,
+            CANVAS_SIZE,
+            fill=BACKGROUND_COLOR,
+            stipple="gray50",
+            outline="",
+            tags="edit_backdrop",
+        )
+        edit_window = tk.Frame(
+            self.canvas,
+            bg=BACKGROUND_COLOR,
+            padx=18,
+            pady=14,
+            highlightbackground=ACCENT_COLOR,
+            highlightthickness=2,
+        )
+        self.profile_edit_overlay = edit_window
+        self.profile_edit_window = self.canvas.create_window(
+            CANVAS_SIZE // 2,
+            CANVAS_SIZE // 2,
+            window=edit_window,
+            width=420,
+            height=580,
+        )
+
+        tk.Label(
+            edit_window,
+            text="EDIT YOUR PROFILE",
+            bg=BACKGROUND_COLOR,
+            fg=ACCENT_COLOR,
+            font=("Arial", 12, "bold"),
+        ).pack(pady=(18, 4))
+        tk.Label(
+            edit_window,
+            text="Choose a display name and profile picture.",
+            bg=BACKGROUND_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 9),
+        ).pack(pady=(0, 12))
+
+        edit_card = tk.Frame(edit_window, bg=PANEL_COLOR, padx=18, pady=16)
+        edit_card.pack(fill="both", expand=True, padx=18, pady=(0, 16))
+
+        tk.Label(
+            edit_card,
+            text="PLAYER NAME",
+            bg=PANEL_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 9, "bold"),
+        ).pack(anchor="w", pady=(0, 5))
+        name_entry = tk.Entry(
+            edit_card,
+            width=30,
+            bg=INPUT_COLOR,
+            fg=TEXT_COLOR,
+            insertbackground=TEXT_COLOR,
+            selectbackground=ACCENT_COLOR,
+            selectforeground=BACKGROUND_COLOR,
+            relief="flat",
+            borderwidth=0,
+            font=("Arial", 11),
+        )
+        name_entry.insert(0, self.profile["player_name"])
+        name_entry.pack(fill="x", ipady=8, pady=(0, 16))
+
+        picture_path = tk.StringVar(
+            self.root,
+            value=self.profile.get("profile_picture") or "",
+        )
+
+        tk.Label(
+            edit_card,
+            text="PROFILE PICTURE",
+            bg=PANEL_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 9, "bold"),
+        ).pack(anchor="w", pady=(0, 5))
+        preview_frame = tk.Frame(edit_card, bg=INPUT_COLOR, padx=8, pady=8)
+        preview_frame.pack(pady=(0, 10))
+        preview_label = tk.Label(
+            preview_frame,
+            text="No profile picture",
+            bg=INPUT_COLOR,
+            fg=MUTED_COLOR,
+            font=("Arial", 9),
+        )
+        preview_label.pack()
+        if not self.display_profile_picture(
+            preview_label, picture_path.get(), self.root, max_size=(240, 240)
+        ):
+            picture_path.set("")
+
+        def choose_picture():
+            selected_path = filedialog.askopenfilename(
+                parent=self.root,
+                title="Choose Profile Picture",
+                filetypes=[
+                    ("Image files", "*.png *.jpg *.jpeg *.gif *.bmp"),
+                    ("All files", "*.*"),
+                ],
+            )
+            if selected_path and self.display_profile_picture(
+                preview_label, selected_path, self.root, max_size=(240, 240)
+            ):
+                picture_path.set(selected_path)
+
+        def save_changes():
+            player_name = name_entry.get().strip()
+            if not player_name:
+                messagebox.showerror(
+                    "Invalid Player Name",
+                    "Player name cannot be empty.",
+                    parent=self.root,
+                )
+                return
+
+            self.profile["player_name"] = player_name
+            self.profile["profile_picture"] = picture_path.get() or None
+            self.save_profile()
+            player_label.config(text=f"Player: {player_name}")
+            self.display_profile_picture(
+                picture_label,
+                self.profile["profile_picture"],
+                self.root,
+            )
+            if (
+                self.avatar_button is not None
+                and self.avatar_button.winfo_exists()
+            ):
+                avatar_image = self.create_profile_avatar()
+                self.avatar_button.config(image=avatar_image)
+                self.avatar_button.image = avatar_image
+            self.close_edit_overlay()
+
+        self.create_profile_button(
+            edit_card, "Choose Picture", choose_picture
+        ).pack(fill="x", pady=(0, 12))
+
+        action_row = tk.Frame(edit_card, bg=PANEL_COLOR)
+        action_row.pack(fill="x")
+        self.create_profile_button(
+            action_row, "Save Changes", save_changes, primary=True
+        ).pack(side="left", fill="x", expand=True, padx=(0, 5))
+        self.create_profile_button(
+            action_row, "Cancel", self.close_edit_overlay
+        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
+        name_entry.focus_set()
 
     def change_direction(self, new_direction):
         if self.paused:
@@ -291,7 +825,7 @@ class Snakegame:
         self.game_running = False
         self.canvas.create_text(
             CANVAS_SIZE // 2,
-            CANVAS_SIZE // 2 - 20,
+            CANVAS_SIZE // 2 - 10,
             text="Game Over",
             fill="red",
             font=("Arial", 32),
@@ -310,12 +844,14 @@ class Snakegame:
             fill="white",
             font=("Arial", 12),
         )
+        self.show_main_menu_button(CANVAS_SIZE // 2 + 95)
 
     def toggle_pause(self, event=None):
         if not self.game_running:
             return
         self.paused = not self.paused
         if self.paused:
+            pygame.mixer.music.pause()
             self.canvas.create_text(
                 CANVAS_SIZE // 2,
                 CANVAS_SIZE // 2,
@@ -324,9 +860,40 @@ class Snakegame:
                 font=("Arial", 24),
                 tags="pause_text",
             )
+            self.show_main_menu_button(CANVAS_SIZE // 2 + 48)
+
         else:
+            pygame.mixer.music.unpause()
+            self.hide_main_menu_button()
             self.canvas.delete("pause_text")
             self.game_loop()
+
+    def show_main_menu_button(self, y):
+        self.hide_main_menu_button()
+        self.main_menu_button = self.create_profile_button(
+            self.canvas,
+            "Exit to Main Menu",
+            self.return_to_main_menu,
+        )
+        self.main_menu_button_window = self.canvas.create_window(
+            CANVAS_SIZE // 2,
+            y,
+            window=self.main_menu_button,
+        )
+
+    def hide_main_menu_button(self):
+        if self.main_menu_button_window is not None:
+            self.canvas.delete(self.main_menu_button_window)
+            self.main_menu_button_window = None
+        if self.main_menu_button is not None:
+            self.main_menu_button.destroy()
+            self.main_menu_button = None
+
+    def return_to_main_menu(self):
+        self.game_running = False
+        self.paused = False
+        pygame.mixer.music.stop()
+        self.show_start_screen()
 
     def load_images(self):
         names = {
