@@ -12,6 +12,7 @@ CANVAS_SIZE = CELL_SIZE * GRID_SIZE
 START_SPEED = 115 
 MIN_SPEED = 55
 BACKGROUND_COLOR = "#10192f"
+GRID_COLOR = "#1d2b46"
 PANEL_COLOR = "#1a2742"
 INPUT_COLOR = "#0b1428"
 TEXT_COLOR = "#f4f7ff"
@@ -41,6 +42,7 @@ class Snakegame:
         self.food = None
         self.score = 0
         self.speed = START_SPEED
+        self.food_choice = tk.StringVar(master=self.root, value="apple")
         self.load_images()
         icon_path = os.path.join(self.asset_dir, "favicon.ico")
         self.root.iconbitmap(icon_path)
@@ -89,6 +91,15 @@ class Snakegame:
         self.hide_main_menu_button()
         self.canvas.delete("all")
         self.play_button_window = None
+        for grid_index in range(GRID_SIZE + 1):
+            position = grid_index * CELL_SIZE
+            self.canvas.create_line(
+                position, 0, position, CANVAS_SIZE, fill=GRID_COLOR
+            )
+            self.canvas.create_line(
+                0, position, CANVAS_SIZE, position, fill=GRID_COLOR
+            )
+
         for index, segment in enumerate(self.snake):
             if index == 0:
                 image = self.images["head"]
@@ -125,7 +136,7 @@ class Snakegame:
                 self.food[0] * CELL_SIZE,
                 self.food[1] * CELL_SIZE,
                 anchor="nw",
-                image=self.images["apple"],
+                image=self.images[self.food_choice.get()],
             )
         self.canvas.create_text(
             10, 10, text=f"Score: {self.score}", fill="white", font=("Arial", 12), anchor="nw"
@@ -284,6 +295,14 @@ class Snakegame:
             pady=(20, 16),
         )
 
+        tk.Label(
+            start_panel,
+            text="Directions",
+            bg=PANEL_COLOR,
+            fg=TEXT_COLOR,
+            font=("Arial", 10, "bold"),
+        ).pack(pady=(0, 8))
+
         controls = tk.Frame(start_panel, bg=PANEL_COLOR)
         controls.pack(fill="x")
         for title, keys in (
@@ -311,6 +330,36 @@ class Snakegame:
                 fg=TEXT_COLOR,
                 font=("Arial", 10, "bold"),
             ).pack(pady=(5, 0))
+
+        tk.Label(
+            start_panel,
+            text="Choose Your Fruit",
+            bg=PANEL_COLOR,
+            fg=TEXT_COLOR,
+            font=("Arial", 10, "bold"),
+        ).pack(pady=(12, 4))
+
+        fruit_choices = tk.Frame(start_panel, bg=PANEL_COLOR)
+        fruit_choices.pack()
+
+        for fruit in ("apple", "banana"):
+            tk.Radiobutton(
+                fruit_choices,
+                text=fruit.title(),
+                value=fruit,
+                variable=self.food_choice,
+                image=self.images[fruit],
+                compound="top",
+                indicatoron=False,
+                bg=INPUT_COLOR,
+                fg=TEXT_COLOR,
+                selectcolor=ACCENT_COLOR,
+                activebackground=INPUT_COLOR,
+                activeforeground=TEXT_COLOR,
+                cursor="hand2",
+                padx=8,
+                pady=6,
+            ).pack(side="left", padx=6)
 
         play_button = self.create_profile_button(
             start_panel,
@@ -901,6 +950,7 @@ class Snakegame:
             "apple": "Gemini_Generated_Image_dp0lxxdp0lxxdp0l (3).jpg",
             "straight": "Gemini_Generated_Image_dp0lxxdp0lxxdp0l (2).jpg",
             "corner": "Gemini_Generated_Image_dp0lxxdp0lxxdp0l (1).jpg",
+            "banana": "Gemini_Generated_Image_26e16bb38506e581.png"
         }
 
         for key, filename in names.items():
